@@ -1,0 +1,23 @@
+{
+    "name": "NewAssembly",
+    "references": [
+        "UnboundLib",
+        "PickNCards",
+        "ModdingUtils"
+    ],
+    "optionalUnityReferences": [],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "0Harmony.dll",
+        "BepInEx.dll",
+        "Assembly-CSharp.dll",
+        "PhotonUnityNetworking.dll",
+        "PhotonRealtime.dll",
+        "Photon3Unity3D.dll"
+    ],
+    "autoReferenced": true,
+    "defineConstraints": []
+}
