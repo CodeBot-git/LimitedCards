@@ -4,6 +4,7 @@ using DrawNCards;
 using HarmonyLib;
 using ModdingUtils.Utils;
 using Photon.Pun;
+using Sonigon;
 using SoundImplementation;
 using System;
 using System.Collections;
@@ -30,6 +31,7 @@ public class LimitedCards : BaseUnityPlugin
     private static MethodInfo m_GetRotations = AccessTools.Method(typeof(DrawNCards.DrawNCards), "GetRotations");
     private static MethodInfo m_GetScale = AccessTools.Method(typeof(DrawNCards.DrawNCards), "GetScale");
     private static bool isDiscarding = false;
+    private static GameObject replacementCard;
     void Awake()
     {
         maxCardsConfig = Config.Bind(ModID, "MaxCards", 3, "The maximum amount of cards a player can have before they must get rid of cards");
@@ -57,53 +59,87 @@ public class LimitedCards : BaseUnityPlugin
     }
 
     [UnboundRPC]
-    private static void RPCA_DoEndDiscard(CardChoice instance, int[] cardIds, int targetCardId, int theInt = 0, int pickId = -1)
+    private static void RPCA_DoEndDiscard(int[] cardIds, int targetCardId, int theInt = 0, int pickId = -1)
     {
         GameObject discardedCard = PhotonNetwork.GetPhotonView(targetCardId).gameObject;
-        instance.SetFieldValue("spawnedCards", instance.InvokeMethod("CardFromIDs", [cardIds]));
-        instance.StartCoroutine(IDoEndDiscard(instance,discardedCard,targetCardId,pickId));
+        CardChoice.instance.SetFieldValue("spawnedCards", CardChoice.instance.InvokeMethod("CardFromIDs", [cardIds]));
+        CardChoice.instance.StartCoroutine(IDoEndDiscard(CardChoice.instance,discardedCard,theInt,pickId));
     }
     private static IEnumerator IDoEndDiscard(CardChoice instance, GameObject discardedCard = null, int discardedId = 0, int pickId = -1)
     {
         List<GameObject> spawnedCards = (List<GameObject>)instance.GetFieldValue("spawnedCards");
+        Vector3 endPos = CardChoiceVisuals.instance.transform.position;
+        spawnedCards[discardedId].AddComponent<Rigidbody>().AddForce((spawnedCards[discardedId].transform.position - endPos) * UnityEngine.Random.Range(25f, 50f));
+        spawnedCards[discardedId].GetComponent<Rigidbody>().AddTorque(UnityEngine.Random.onUnitSphere * UnityEngine.Random.Range(0f, 200f));
+        spawnedCards[discardedId].AddComponent<RemoveAfterSeconds>().seconds = UnityEngine.Random.Range(0.25f, 0.5f);
+        spawnedCards[discardedId].GetComponent<RemoveAfterSeconds>().shrink = true;
+
+        yield return new WaitForSeconds(0.25f);
+
+        Vector3 replaceStartPosition = replacementCard.transform.position;
+        Vector3 replaceEndPosition = instance.transform.GetChild(discardedId).position;
+        Quaternion replaceEndRotation = instance.transform.GetChild(discardedId).rotation;
+        Vector3 replaceStartScale = replacementCard.transform.localScale;
+        Vector3 replaceEndScale = instance.transform.GetChild(discardedId).localScale;
+
+        float speed = (float)instance.GetFieldValue("speed");
+        var curve = AnimationCurve.EaseInOut(0f,0f,1f,1f);
+
+        float c = 0f;
+        while (c < 1f)
+        {
+            CardChoiceVisuals.instance.framesToSnap = 1;
+            Vector3 position = Vector3.LerpUnclamped(replaceStartPosition, replaceEndPosition, curve.Evaluate(c));
+            Quaternion rotation = Quaternion.LerpUnclamped(Quaternion.identity, replaceEndRotation, curve.Evaluate(c));
+            Vector3 scale = Vector3.LerpUnclamped(replaceStartScale, replaceEndScale, curve.Evaluate(c));
+            replacementCard.transform.position = position;
+            replacementCard.transform.rotation = rotation;
+            replacementCard.transform.localScale = scale;
+            instance.transform.GetChild(discardedId).position = position;
+            instance.transform.GetChild(discardedId).rotation = rotation;
+            instance.transform.GetChild(discardedId).localScale = scale;
+            c += Time.deltaTime * speed * 2;
+            yield return null;
+        }
+
+        replacementCard.transform.position = replaceEndPosition;
+        replacementCard.transform.rotation = replaceEndRotation;
+        replacementCard.transform.localScale = replaceEndScale;
+        instance.transform.GetChild(discardedId).position = replaceEndPosition;
+        instance.transform.GetChild(discardedId).rotation = replaceEndRotation;
+        instance.transform.GetChild(discardedId).localScale = replaceEndScale;
+
+        spawnedCards[discardedId] = replacementCard;
+
         List<Vector3> startPositions = new List<Vector3>();
         foreach (GameObject card in spawnedCards)
         {
             startPositions.Add(card.transform.position);
         }
-        Vector3 endPos = CardChoiceVisuals.instance.transform.position;
-        var curve = (AnimationCurve)instance.GetFieldValue("curve");
-        float speed = (float)instance.GetFieldValue("speed");
-        float c = 0f;
+
+        if (((Player)PlayerManager.instance.InvokeMethod("GetPlayerWithID", pickId)).data.view.IsMine)
+        {
+            replacementCard.GetComponentInChildren<ApplyCardStats>().Pick(pickId, false, (PickerType)instance.GetFieldValue("pickerType"));
+        }
+
+        curve = (AnimationCurve)instance.GetFieldValue("curve");
+        c = 0f;
         while (c < 1f)
         {
             CardChoiceVisuals.instance.framesToSnap = 1;
-            for (int i=0; i<spawnedCards.Count; i++)
+            for (int i = 0; i < spawnedCards.Count; i++)
             {
-                if (spawnedCards[i] != discardedCard)
-                {
-                    Vector3 position = Vector3.LerpUnclamped(startPositions[i], endPos, curve.Evaluate(c));
-                    spawnedCards[i].transform.position = position;
-                    c += Time.deltaTime * speed;
-                    yield return null;
-                }
+                Vector3 position = Vector3.LerpUnclamped(startPositions[i], endPos, curve.Evaluate(c));
+                spawnedCards[i].transform.position = position;
+                c += Time.deltaTime * speed;
+                yield return null;
             }
         }
         for (int i = 0; i < spawnedCards.Count; i++)
         {
             if ((bool)spawnedCards[i])
             {
-                if (spawnedCards[i].gameObject == discardedCard)
-                {
-                    spawnedCards[i].AddComponent<Rigidbody>().AddForce((spawnedCards[i].transform.position - endPos) * UnityEngine.Random.Range(0f, 50f));
-                    spawnedCards[i].GetComponent<Rigidbody>().AddTorque(UnityEngine.Random.onUnitSphere * UnityEngine.Random.Range(0f, 200f));
-                    spawnedCards[i].AddComponent<RemoveAfterSeconds>().seconds = UnityEngine.Random.Range(0.5f, 1f);
-                    spawnedCards[i].GetComponent<RemoveAfterSeconds>().shrink = true;
-                }
-                else
-                {
-                    spawnedCards[i].GetComponentInChildren<CardVisuals>().Leave();
-                }
+                spawnedCards[i].GetComponentInChildren<CardVisuals>().Leave();
             }
         }
         SoundPlayerStatic.Instance.PlayPlayerBallDisappear();
@@ -147,7 +183,7 @@ public class LimitedCards : BaseUnityPlugin
                 UnityEngine.GameObject.Destroy(child.gameObject);
             }
 
-            List<Vector3> positions = DrawNCards.WorldToScreenExtensions.WorldPoint((List<Vector3>)m_GetPositions.Invoke(null, [numCards,0,true]));
+            List<Vector3> positions = ((List<Vector3>)m_GetPositions.Invoke(null, [numCards,0,true])).WorldPoint();
             List<Quaternion> rotations = (List<Quaternion>)m_GetRotations.Invoke(null, [numCards]);
             Vector3 scale = (Vector3)m_GetScale.Invoke(null, [numCards]);
 
@@ -161,6 +197,12 @@ public class LimitedCards : BaseUnityPlugin
             for (int i = 1; i < numCards; i++)
             {
                 GameObject newChild = UnityEngine.GameObject.Instantiate(original.gameObject, positions[i], rotations[i], instance.transform);
+                if (positions[i].x >= 0f)
+                {
+                    Vector3 newHandPos = newChild.transform.GetChild(0).localPosition;
+                    newHandPos.x *= -1;
+                    newChild.transform.GetChild(0).localPosition = newHandPos;
+                }
                 newChild.name = children.Count.ToString();
                 children.Add(newChild.transform);
             }
@@ -186,58 +228,73 @@ public class LimitedCards : BaseUnityPlugin
         }
         static Vector3 GetEndPos()
         {
-            UnityEngine.Debug.Log("isDiscarding in GetEndPos: " + isDiscarding);
             if (isDiscarding)
             {
-                return WorldToScreenExtensions.WorldPoint(WorldToScreenExtensions.ScreenPoint(CardChoiceVisuals.instance.transform.position) + Vector3.up * 0.5f);
+                return (CardChoiceVisuals.instance.transform.position.ScreenPoint() + Vector3.up * 0.2f).WorldPoint();
             }
             return CardChoiceVisuals.instance.transform.position;
         }
         static void RemoveCard(GameObject card)
         {
-            UnityEngine.Debug.Log("isDiscarding in RemoveCard: " + isDiscarding);
             if (!isDiscarding)
             {
                 card.GetComponentInChildren<CardVisuals>().Leave();
             }
         }
-        static void SetRotationForward(CardChoice instance, GameObject card, int theInt, float c, AnimationCurve curve)
+        static void SetTransformForward(CardChoice instance, GameObject card, int theInt, float c, AnimationCurve curve)
         {
-            UnityEngine.Debug.Log("isDiscarding in SetRotationForward: " + isDiscarding);
             if (c == 0f)
             {
+                card.transform.SetZPosition(5f);
                 originalRotation = card.transform.rotation;
+                replacementCard = card;
             }
             if (isDiscarding)
             {
                 Quaternion rotation = Quaternion.LerpUnclamped(originalRotation, Quaternion.identity, curve.Evaluate(c));
+                if (c == 1f)
+                {
+                    rotation = Quaternion.identity;
+                }
                 card.transform.rotation = rotation;
                 instance.transform.GetChild(theInt).rotation = rotation;
             }
         }
-        static void SetRotationBack(CardChoice instance, int theInt, float c, AnimationCurve curve)
+        static void SetTransformBack(CardChoice instance, int theInt, float c, AnimationCurve curve)
         {
-            UnityEngine.Debug.Log("isDiscarding in SetRotationBack: " + isDiscarding);
             if (isDiscarding)
             {
                 Quaternion rotation = Quaternion.LerpUnclamped(Quaternion.identity, originalRotation, curve.Evaluate(c));
+                if (c == 1f)
+                {
+                    rotation = Quaternion.identity;
+                }
                 instance.transform.GetChild(theInt).rotation = rotation;
             }
         }
         static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
         {
+            // this is really messy, but if i made a custom function to end a draw before a discard, it may break mods that also use a transpiler on IDoPickEnd
+
             List<CodeInstruction> codes = instructions.ToList();
+
+            var type = original.DeclaringType;
 
             var m_replaceCards = AccessTools.Method(typeof(CardChoice), "ReplaceCards");
             var f_cardChoiceInstance = AccessTools.Field(typeof(CardChoiceVisuals), "instance");
             var m_cardVisualLeave = AccessTools.Method(typeof(CardVisuals), "Leave");
             var m_setPosition = AccessTools.Method(typeof(Transform), "set_position");
+            var m_getInstance = AccessTools.Method(typeof(SoundPlayerStatic), "get_Instance");
+            var m_playPlayerBallDisappear = AccessTools.Method(typeof(SoundPlayerStatic), "PlayPlayerBallDisappear");
+            var f_endPos = AccessTools.GetDeclaredFields(type).First(f => f.Name.StartsWith("<endPos>"));
 
             int replaceCardsx = -1;
             int endPosx = -1;
             int removeCardx = -1;
             int rotateCardForwardx = -1;
+            int moveCardForwardEndx = -1;
             int rotateCardBackx = -1;
+            int moveCardBackEndx = -1;
             for (int i=1; i < codes.Count; i++)
             {
                 UnityEngine.Debug.Log(i.ToString() + ": opcode - " + codes[i].opcode.ToString() + (codes[i].operand != null?(", operand - " + codes[i].operand.ToString()):""));
@@ -304,9 +361,7 @@ public class LimitedCards : BaseUnityPlugin
                 throw new Exception("[CardChoice PATCH] ROTATE CARD INSERTION POSITION NOT FOUND");
             }
 
-            var type = original.DeclaringType;
-
-            var m_setRotationForward = AccessTools.Method(typeof(CardChoiceEndPickPatch), "SetRotationForward");
+            var m_setRotationForward = AccessTools.Method(typeof(CardChoiceEndPickPatch), "SetTransformForward");
             var f_pickedCard = AccessTools.Field(type, "pickedCard");
             var f_theInt = AccessTools.Field(type, "theInt");
             var f_c = AccessTools.GetDeclaredFields(type).First(f => f.Name.StartsWith("<c>"));
@@ -322,6 +377,43 @@ public class LimitedCards : BaseUnityPlugin
             codes.Insert(rotateCardForwardx + 8, new CodeInstruction(OpCodes.Ldfld, f_curve));
             codes.Insert(rotateCardForwardx + 9, new CodeInstruction(OpCodes.Call, m_setRotationForward));
 
+            for (int i = 0; i < codes.Count - 4; i++)
+            {
+                if (codes[i + 2].opcode == OpCodes.Ldarg_0 && codes[i + 3].LoadsField(f_endPos) && codes[i + 4].Calls(AccessTools.Method(typeof(Vector3),"op_Subtraction")))
+                {
+                    moveCardForwardEndx = i;
+                    break;
+                }
+            }
+            if (moveCardForwardEndx == -1)
+            {
+                throw new Exception("[CardChoice PATCH] MOVE CARD FORWARD END INSERTION POSITION NOT FOUND");
+            }
+
+            codes.Insert(moveCardForwardEndx, new CodeInstruction(OpCodes.Ldloc_1));
+            codes.Insert(moveCardForwardEndx + 1, new CodeInstruction(OpCodes.Ldarg_0));
+            codes.Insert(moveCardForwardEndx + 2, new CodeInstruction(OpCodes.Ldfld, f_pickedCard));
+            codes.Insert(moveCardForwardEndx + 3, new CodeInstruction(OpCodes.Ldarg_0));
+            codes.Insert(moveCardForwardEndx + 4, new CodeInstruction(OpCodes.Ldfld, f_theInt));
+            codes.Insert(moveCardForwardEndx + 5, new CodeInstruction(OpCodes.Ldc_R4, 1f));
+            codes.Insert(moveCardForwardEndx + 6, new CodeInstruction(OpCodes.Ldloc_1));
+            codes.Insert(moveCardForwardEndx + 7, new CodeInstruction(OpCodes.Ldfld, f_curve));
+            codes.Insert(moveCardForwardEndx + 8, new CodeInstruction(OpCodes.Call, m_setRotationForward));
+            codes.Insert(moveCardForwardEndx + 9, new CodeInstruction(OpCodes.Ldloc_1));
+            codes.Insert(moveCardForwardEndx + 10, new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(MonoBehaviour), "get_transform")));
+            codes.Insert(moveCardForwardEndx + 11, new CodeInstruction(OpCodes.Ldarg_0));
+            codes.Insert(moveCardForwardEndx + 12, new CodeInstruction(OpCodes.Ldfld, f_theInt));
+            codes.Insert(moveCardForwardEndx + 13, new CodeInstruction(OpCodes.Callvirt, AccessTools.Method(typeof(Transform), "GetChild")));
+            codes.Insert(moveCardForwardEndx + 14, new CodeInstruction(OpCodes.Ldarg_0));
+            codes.Insert(moveCardForwardEndx + 15, new CodeInstruction(OpCodes.Ldfld, f_endPos));
+            codes.Insert(moveCardForwardEndx + 16, new CodeInstruction(OpCodes.Callvirt, m_setPosition));
+            codes.Insert(moveCardForwardEndx + 17, new CodeInstruction(OpCodes.Ldarg_0));
+            codes.Insert(moveCardForwardEndx + 18, new CodeInstruction(OpCodes.Ldfld, f_pickedCard));
+            codes.Insert(moveCardForwardEndx + 19, new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(GameObject), "get_transform")));
+            codes.Insert(moveCardForwardEndx + 20, new CodeInstruction(OpCodes.Ldarg_0));
+            codes.Insert(moveCardForwardEndx + 21, new CodeInstruction(OpCodes.Ldfld, f_endPos));
+            codes.Insert(moveCardForwardEndx + 22, new CodeInstruction(OpCodes.Callvirt, m_setPosition));
+
             for (int i = 8; i < codes.Count - 1; i++)
             {
                 if (codes[i - 1].Calls(m_setPosition) && codes[i].opcode == OpCodes.Ldarg_0 && codes[i + 1].opcode == OpCodes.Ldarg_0 && codes[i - 8].opcode == OpCodes.Stloc_S)
@@ -335,7 +427,7 @@ public class LimitedCards : BaseUnityPlugin
                 throw new Exception("[CardChoice PATCH] ROTATE CARD BACK INSERTION POSITION NOT FOUND");
             }
 
-            var m_setRotationBack = AccessTools.Method(typeof(CardChoiceEndPickPatch), "SetRotationBack");
+            var m_setRotationBack = AccessTools.Method(typeof(CardChoiceEndPickPatch), "SetTransformBack");
             var f_softCurve = AccessTools.GetDeclaredFields(type).First(f => f.Name.StartsWith("<softCurve>"));
 
             codes.Insert(rotateCardBackx, new CodeInstruction(OpCodes.Ldloc_1));
@@ -346,6 +438,37 @@ public class LimitedCards : BaseUnityPlugin
             codes.Insert(rotateCardBackx + 5, new CodeInstruction(OpCodes.Ldarg_0));
             codes.Insert(rotateCardBackx + 6, new CodeInstruction(OpCodes.Ldfld, f_softCurve));
             codes.Insert(rotateCardBackx + 7, new CodeInstruction(OpCodes.Call, m_setRotationBack));
+
+            for (int i = 0; i < codes.Count - 1; i++)
+            {
+                if (codes[i].Calls(m_getInstance) && codes[i+1].Calls(m_playPlayerBallDisappear))
+                {
+                    moveCardBackEndx = i;
+                    break;
+                }
+            }
+            if (moveCardBackEndx == -1)
+            {
+                throw new Exception("[CardChoice PATCH] MOVE CARD BACK END INSERTION POSITION NOT FOUND");
+            }
+
+            var f_endPos2 = AccessTools.GetDeclaredFields(type).First(f => f.Name.StartsWith("<endPos2>"));
+
+            codes.Insert(moveCardBackEndx, new CodeInstruction(OpCodes.Ldloc_1));
+            codes.Insert(moveCardBackEndx + 1, new CodeInstruction(OpCodes.Ldarg_0));
+            codes.Insert(moveCardBackEndx + 2, new CodeInstruction(OpCodes.Ldfld, f_theInt));
+            codes.Insert(moveCardBackEndx + 3, new CodeInstruction(OpCodes.Ldc_R4,1f));
+            codes.Insert(moveCardBackEndx + 4, new CodeInstruction(OpCodes.Ldarg_0));
+            codes.Insert(moveCardBackEndx + 5, new CodeInstruction(OpCodes.Ldfld, f_softCurve));
+            codes.Insert(moveCardBackEndx + 6, new CodeInstruction(OpCodes.Call, m_setRotationBack));
+            codes.Insert(moveCardBackEndx + 7, new CodeInstruction(OpCodes.Ldloc_1));
+            codes.Insert(moveCardBackEndx + 8, new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(MonoBehaviour),"get_transform")));
+            codes.Insert(moveCardBackEndx + 9, new CodeInstruction(OpCodes.Ldarg_0));
+            codes.Insert(moveCardBackEndx + 10, new CodeInstruction(OpCodes.Ldfld, f_theInt));
+            codes.Insert(moveCardBackEndx + 11, new CodeInstruction(OpCodes.Callvirt, AccessTools.Method(typeof(Transform),"GetChild")));
+            codes.Insert(moveCardBackEndx + 12, new CodeInstruction(OpCodes.Ldarg_0));
+            codes.Insert(moveCardBackEndx + 13, new CodeInstruction(OpCodes.Ldfld, f_endPos2));
+            codes.Insert(moveCardBackEndx + 14, new CodeInstruction(OpCodes.Callvirt, m_setPosition));
 
             return codes.AsEnumerable();
         }
@@ -362,13 +485,16 @@ public class LimitedCards : BaseUnityPlugin
             {
                 if (isDiscarding)
                 {
-                    UnityEngine.Debug.Log("discarding card...");
                     Cards.instance.RemoveCardFromPlayer((Player)PlayerManager.instance.InvokeMethod("GetPlayerWithID", __instance.pickrID), (int)__instance.GetFieldValue("currentlySelectedCard"));
-                    NetworkingManager.RPC(typeof(LimitedCards), "RPCA_DoEndDiscard", __instance, __instance.InvokeMethod("CardIDs"), pickedCard.GetComponent<PhotonView>().ViewID, pickedCard.GetComponent<PublicInt>().theInt, __instance.pickrID);
+                    NetworkingManager.RPC(typeof(LimitedCards), "RPCA_DoEndDiscard", __instance.InvokeMethod("CardIDs"), pickedCard.GetComponent<PhotonView>().ViewID, pickedCard.GetComponent<PublicInt>().theInt, __instance.pickrID);
                     return false;
                 }
-                isDiscarding = ((Player)PlayerManager.instance.InvokeMethod("GetPlayerWithID", __instance.pickrID)).data.currentCards.Count >= maxCards;
-                UnityEngine.Debug.Log("new isDiscarding value: " + isDiscarding);
+                if (((Player)PlayerManager.instance.InvokeMethod("GetPlayerWithID", __instance.pickrID)).data.currentCards.Count >= maxCards)
+                {
+                    isDiscarding = true;
+                    __instance.GetComponent<PhotonView>().RPC("RPCA_DoEndPick", RpcTarget.All, __instance.InvokeMethod("CardIDs"), pickedCard.GetComponent<PhotonView>().ViewID, pickedCard.GetComponent<PublicInt>().theInt, __instance.pickrID);
+                    return false;
+                }
             }
             return true;
         }
