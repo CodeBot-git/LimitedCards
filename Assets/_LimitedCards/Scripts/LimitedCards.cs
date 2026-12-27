@@ -34,7 +34,7 @@ public class LimitedCards : BaseUnityPlugin
     private static GameObject replacementCard;
     void Awake()
     {
-        maxCardsConfig = Config.Bind(ModID, "MaxCards", 3, "The maximum amount of cards a player can have before they must get rid of cards");
+        maxCardsConfig = Config.Bind(ModID, "MaxCards", 7, "The maximum amount of cards a player can have before they must get rid of cards");
 
         new Harmony("codebot.rounds.limitedcards").PatchAll();
     }
