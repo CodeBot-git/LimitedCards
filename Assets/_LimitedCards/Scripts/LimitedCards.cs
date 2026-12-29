@@ -34,14 +34,14 @@ public class LimitedCards : BaseUnityPlugin
     private static GameObject replacementCard;
     void Awake()
     {
-        maxCardsConfig = Config.Bind(ModID, "MaxCards", 7, "The maximum amount of cards a player can have before they must get rid of cards");
+        maxCardsConfig = Config.Bind(ModID, "MaxCards", 7, "The maximum amount of cards a player can have before they must get rid of cards (min. 2)");
 
         new Harmony("codebot.rounds.limitedcards").PatchAll();
     }
 
     void Start()
     {
-        maxCards = maxCardsConfig.Value;
+        maxCards = Math.Max(maxCardsConfig.Value,2);
 
         Unbound.RegisterHandshake(ModID, OnHandshakeCompleted);
     }
@@ -474,6 +474,12 @@ public class LimitedCards : BaseUnityPlugin
         }
     }
 
+    [UnboundRPC]
+    private void RPCA_SetDiscarding(bool set)
+    {
+        isDiscarding = set;
+    }
+
     //make selecting the card during discarding actually work
     [HarmonyPatch(typeof(CardChoice),"Pick")]
     class CardChoicePickPatch
@@ -491,7 +497,7 @@ public class LimitedCards : BaseUnityPlugin
                 }
                 if (((Player)PlayerManager.instance.InvokeMethod("GetPlayerWithID", __instance.pickrID)).data.currentCards.Count >= maxCards)
                 {
-                    isDiscarding = true;
+                    NetworkingManager.RPC(typeof(LimitedCards), "RPCA_SetDiscarding", true);
                     __instance.GetComponent<PhotonView>().RPC("RPCA_DoEndPick", RpcTarget.All, __instance.InvokeMethod("CardIDs"), pickedCard.GetComponent<PhotonView>().ViewID, pickedCard.GetComponent<PublicInt>().theInt, __instance.pickrID);
                     return false;
                 }
