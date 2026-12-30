@@ -475,7 +475,7 @@ public class LimitedCards : BaseUnityPlugin
     }
 
     [UnboundRPC]
-    private void RPCA_SetDiscarding(bool set)
+    private static void RPCA_SetDiscarding(bool set)
     {
         isDiscarding = set;
     }
